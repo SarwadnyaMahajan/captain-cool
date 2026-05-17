@@ -364,18 +364,15 @@ The call: Ferguson's express pace will test even Kohli's impeccable timing, and 
 ## What I Would Build With More Time
 
 1. **Voice Input via Web Speech API + Gemini Live** — Captain speaks the match state, Gemini Live processes it in real-time
-2. **Real-time Cricbuzz URL Scraping** — Using Gemini's URL context tool for richer live data
-3. **Gemini Context Caching Across Overs** — Cheap multi-turn memory so the system remembers what happened 3 overs ago
-4. **Confidence Score with Counterfactual Analysis** — "If we had bowled Ferguson instead of Brar, the projected score would have been..."
-5. **Veo Highlight Clip Generation** — Generate a short AI video clip visualizing the captain's decision moment
+2. **Gemini Context Caching Across Overs** — Cheap multi-turn memory so the system remembers what happened 3 overs ago
+3. **Confidence Score with Counterfactual Analysis** — "If we had bowled Ferguson instead of Brar, the projected score would have been..."
+4. **Veo Highlight Clip Generation** — Generate a short AI video clip visualizing the captain's decision moment
 
 ---
 
 ## GitHub Repository
 
-> **TODO:** Add public repository URL here.
-
-`[repository URL]`
+**Repository:** [https://github.com/SarwadnyaMahajan/captain-cool](https://github.com/SarwadnyaMahajan/captain-cool)
 
 ---
 
