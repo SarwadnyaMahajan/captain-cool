@@ -1,0 +1,21 @@
+# .env — API keys (never commit)
+.env
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# Virtual environments
+venv/
+.venv/
+env/
+virtualenv/
+
+# Test output
+test_output/
+*.log
+
+# IDE
+.vscode/
+.idea/

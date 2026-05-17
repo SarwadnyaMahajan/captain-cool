@@ -1,0 +1,6 @@
+google-genai
+google-adk
+streamlit
+requests
+python-dotenv
+beautifulsoup4
