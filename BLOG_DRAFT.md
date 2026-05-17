@@ -380,3 +380,5 @@ The call: Ferguson's express pace will test even Kohli's impeccable timing, and 
 ---
 
 *Built with Google Gemini 2.5 Flash · Google ADK · GDG Cloud Pune APL 2026*
+
+#gdgcloudpune
