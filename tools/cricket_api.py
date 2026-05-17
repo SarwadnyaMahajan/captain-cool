@@ -1,11 +1,14 @@
 """
 Cricket API Tool — Player stats, venue profiles, bowler quota tracking,
-and live match data fetching from CricAPI / ESPNCricinfo with hardcoded fallback.
+and live match data fetching from CricAPI / Cricbuzz / ESPNCricinfo with hardcoded fallback.
+4-tier data resilience: CricAPI → Cricbuzz scrape → ESPN scrape → hardcoded.
 """
 
 import os
+import re
 import requests
 from datetime import datetime
+from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
 # Add parent directory to path for imports
@@ -351,12 +354,168 @@ def get_live_match_data(match_keyword: str) -> dict:
 
 
 # ============================================================
-# FUNCTION 5 — get_espn_match_data (Backup scraper)
+# FUNCTION 5 — get_cricbuzz_match_data (Cricbuzz scraper)
+# ============================================================
+
+# Cricbuzz IPL match listing URL
+CRICBUZZ_IPL_URL = "https://www.cricbuzz.com/cricket-series/9237/indian-premier-league-2026/matches"
+
+def get_cricbuzz_match_data(match_keyword: str) -> dict:
+    """
+    Scrape live match data from Cricbuzz.
+    Searches the IPL 2026 matches page, finds the matching match,
+    then scrapes the live scorecard page.
+
+    Args:
+        match_keyword: Team name or keyword (e.g. "PBKS", "Punjab", "DC")
+
+    Returns:
+        Dictionary with scraped match data or fallback.
+    """
+    try:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                          "AppleWebKit/537.36 (KHTML, like Gecko) "
+                          "Chrome/126.0.0.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9",
+        }
+
+        # Step 1: Get the IPL matches listing page
+        resp = requests.get(CRICBUZZ_IPL_URL, headers=headers, timeout=10)
+        resp.raise_for_status()
+        soup = BeautifulSoup(resp.text, "html.parser")
+
+        # Step 2: Find match link containing the keyword
+        match_url = None
+        keyword_lower = match_keyword.lower()
+
+        # Cricbuzz uses <a> tags with match titles
+        for link in soup.find_all("a", href=True):
+            link_text = link.get_text(" ", strip=True).lower()
+            href = link["href"]
+            if keyword_lower in link_text and "/live-cricket-scores/" in href:
+                match_url = "https://www.cricbuzz.com" + href if href.startswith("/") else href
+                break
+
+        # Also try matching on div text near links
+        if not match_url:
+            for div in soup.find_all(["div", "span", "a"]):
+                text = div.get_text(" ", strip=True).lower()
+                if keyword_lower in text:
+                    # Find nearest link
+                    parent_link = div.find_parent("a", href=True)
+                    if parent_link and "/cricket-scores/" in parent_link["href"]:
+                        href = parent_link["href"]
+                        match_url = "https://www.cricbuzz.com" + href if href.startswith("/") else href
+                        break
+
+        if not match_url:
+            print(f"[Cricbuzz] No match found for keyword '{match_keyword}'")
+            raise ValueError(f"No Cricbuzz match found for '{match_keyword}'")
+
+        print(f"[Cricbuzz] Found match URL: {match_url}")
+
+        # Step 3: Scrape the match scorecard page
+        match_resp = requests.get(match_url, headers=headers, timeout=10)
+        match_resp.raise_for_status()
+        match_soup = BeautifulSoup(match_resp.text, "html.parser")
+        page_text = match_soup.get_text(" ", strip=True)
+
+        # Extract score using regex patterns
+        current_score = "N/A"
+        current_over = 0.0
+        run_rate = 0.0
+        match_status = "unknown"
+        batting_team = ""
+        bowling_team = ""
+
+        # Pattern: "TeamName 156/3 (17.2 Ovs)" or "156-3 (17.2)"
+        score_patterns = re.findall(
+            r'([A-Za-z\s]+?)\s*(\d+)[/-](\d+)\s*\((\d+\.?\d*)\s*(?:Ovs?|ov)', page_text
+        )
+        if score_patterns:
+            team, runs, wickets, overs = score_patterns[-1]
+            batting_team = team.strip()
+            current_score = f"{runs}/{wickets}"
+            current_over = float(overs)
+            if current_over > 0:
+                run_rate = round(int(runs) / current_over, 2)
+
+        # Fallback: just find score pattern without team name
+        if current_score == "N/A":
+            simple_scores = re.findall(r'(\d{1,3})[/-](\d{1,2})\s*\((\d+\.?\d*)\s*(?:Ovs?|ov)', page_text)
+            if simple_scores:
+                runs, wickets, overs = simple_scores[-1]
+                current_score = f"{runs}/{wickets}"
+                current_over = float(overs)
+                if current_over > 0:
+                    run_rate = round(int(runs) / current_over, 2)
+
+        # Determine match status
+        page_lower = page_text.lower()
+        if "live" in page_lower[:3000] or "need" in page_lower[:3000]:
+            match_status = "live"
+        elif "won" in page_lower[:3000] or "result" in page_lower[:3000]:
+            match_status = "result"
+        else:
+            match_status = "upcoming"
+
+        # Extract top batters from scorecard table
+        top_batters = []
+        batter_rows = re.findall(
+            r'([A-Z][a-z]+(?:\s[A-Z][a-z]+)+)\s+(?:c\s|b\s|lbw|run out|not out|batting).*?(\d{1,3})\s+(\d{1,3})\s+\d+\s+\d+\s+([\d.]+)',
+            page_text
+        )
+        for name, runs, balls, sr in batter_rows[:4]:
+            top_batters.append({
+                "name": name.strip(),
+                "runs": int(runs),
+                "balls": int(balls),
+                "strike_rate": float(sr),
+            })
+
+        # Extract top bowlers
+        top_bowlers = []
+        bowler_rows = re.findall(
+            r'([A-Z][a-z]+(?:\s[A-Z][a-z]+)+)\s+([\d.]+)\s+\d+\s+(\d+)\s+(\d+)\s+([\d.]+)',
+            page_text
+        )
+        for name, overs, runs, wickets, eco in bowler_rows[:4]:
+            top_bowlers.append({
+                "name": name.strip(),
+                "overs": float(overs),
+                "runs": int(runs),
+                "wickets": int(wickets),
+                "economy": float(eco),
+            })
+
+        return {
+            "match_status": match_status,
+            "current_score": current_score,
+            "current_over": current_over,
+            "run_rate": run_rate,
+            "batting_team": batting_team,
+            "bowling_team": bowling_team,
+            "top_batters": top_batters,
+            "top_bowlers": top_bowlers,
+            "venue": "",
+            "toss": "",
+            "data_source": "cricbuzz scrape",
+            "fetched_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S IST"),
+        }
+
+    except Exception as e:
+        print(f"[Cricbuzz] Error scraping match data: {e}")
+        return _get_hardcoded_fallback(match_keyword)
+
+
+# ============================================================
+# FUNCTION 6 — get_espn_match_data (ESPNCricinfo scraper)
 # ============================================================
 
 def get_espn_match_data(match_url: str) -> dict:
     """
-    Backup data source — scrape ESPNCricinfo match page.
+    Backup data source — scrape ESPNCricinfo match page using BeautifulSoup.
 
     Args:
         match_url: Full ESPNCricinfo match URL
@@ -366,33 +525,51 @@ def get_espn_match_data(match_url: str) -> dict:
     """
     try:
         headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                          "AppleWebKit/537.36 (KHTML, like Gecko) "
+                          "Chrome/126.0.0.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9",
         }
         resp = requests.get(match_url, headers=headers, timeout=10)
         resp.raise_for_status()
 
-        content = resp.text
+        soup = BeautifulSoup(resp.text, "html.parser")
+        page_text = soup.get_text(" ", strip=True)
 
-        # Basic extraction from page content
+        # Extract score using regex
         current_score = "N/A"
+        current_over = 0.0
+        run_rate = 0.0
         match_status = "unknown"
+        batting_team = ""
 
-        # Try to find score pattern in page
-        import re
-        score_pattern = re.findall(r'(\d+)/(\d+)\s*\((\d+\.?\d*)\s*ov\)', content)
-        if score_pattern:
-            runs, wickets, overs = score_pattern[-1]
+        # Pattern: "TeamName 156/3 (17.2 ov)"
+        score_with_team = re.findall(
+            r'([A-Za-z\s]+?)\s*(\d+)/(\d+)\s*\((\d+\.?\d*)\s*ov', page_text
+        )
+        if score_with_team:
+            team, runs, wickets, overs = score_with_team[-1]
+            batting_team = team.strip()
             current_score = f"{runs}/{wickets}"
             current_over = float(overs)
-            run_rate = round(int(runs) / float(overs), 2) if float(overs) > 0 else 0
-        else:
-            current_over = 0.0
-            run_rate = 0.0
+            if current_over > 0:
+                run_rate = round(int(runs) / current_over, 2)
 
-        # Check match status
-        if "live" in content.lower()[:5000]:
+        # Fallback: score without team
+        if current_score == "N/A":
+            score_patterns = re.findall(r'(\d+)/(\d+)\s*\((\d+\.?\d*)\s*ov\)', page_text)
+            if score_patterns:
+                runs, wickets, overs = score_patterns[-1]
+                current_score = f"{runs}/{wickets}"
+                current_over = float(overs)
+                if current_over > 0:
+                    run_rate = round(int(runs) / current_over, 2)
+
+        # Check match status from page title or early text
+        page_lower = page_text.lower()[:5000]
+        if "live" in page_lower:
             match_status = "live"
-        elif "won" in content.lower()[:5000]:
+        elif "won" in page_lower:
             match_status = "result"
         else:
             match_status = "upcoming"
@@ -402,7 +579,7 @@ def get_espn_match_data(match_url: str) -> dict:
             "current_score": current_score,
             "current_over": current_over,
             "run_rate": run_rate,
-            "batting_team": "",
+            "batting_team": batting_team,
             "bowling_team": "",
             "top_batters": [],
             "top_bowlers": [],
@@ -418,15 +595,16 @@ def get_espn_match_data(match_url: str) -> dict:
 
 
 # ============================================================
-# FUNCTION 6 — get_best_live_data (Master function)
+# FUNCTION 7 — get_best_live_data (Master function — 4 tiers)
 # ============================================================
 
 def get_best_live_data(match_keyword: str, espn_url: str = None) -> dict:
     """
     Master function for fetching match data. Tries sources in order:
-    1. CricAPI live data
-    2. ESPNCricinfo scrape (if URL provided)
-    3. Hardcoded fallback from match_data.py
+    1. CricAPI live data (API-based, most reliable)
+    2. Cricbuzz web scrape (no API key needed)
+    3. ESPNCricinfo web scrape (if URL provided)
+    4. Hardcoded fallback from match_data.py (always works)
 
     The caller should never need to know which source was used —
     it just reads the data_source field.
@@ -441,18 +619,24 @@ def get_best_live_data(match_keyword: str, espn_url: str = None) -> dict:
     # Try 1: CricAPI
     result = get_live_match_data(match_keyword)
     if result.get("data_source") == "cricapi.com live":
-        print(f"[LiveData] Successfully fetched live data from CricAPI for '{match_keyword}'")
+        print(f"[LiveData] OK - Successfully fetched live data from CricAPI for '{match_keyword}'")
         return result
 
-    # Try 2: ESPNCricinfo
+    # Try 2: Cricbuzz scrape
+    cricbuzz_result = get_cricbuzz_match_data(match_keyword)
+    if cricbuzz_result.get("data_source") == "cricbuzz scrape":
+        print(f"[LiveData] OK - Using Cricbuzz scrape for '{match_keyword}'")
+        return cricbuzz_result
+
+    # Try 3: ESPNCricinfo scrape
     if espn_url:
         espn_result = get_espn_match_data(espn_url)
         if espn_result.get("data_source") == "espncricinfo scrape":
-            print(f"[LiveData] Using ESPNCricinfo scrape for '{match_keyword}'")
+            print(f"[LiveData] OK - Using ESPNCricinfo scrape for '{match_keyword}'")
             return espn_result
 
-    # Try 3: Hardcoded fallback (already returned from get_live_match_data)
-    print(f"[LiveData] Using hardcoded fallback for '{match_keyword}'")
+    # Try 4: Hardcoded fallback
+    print(f"[LiveData] WARN - Using hardcoded fallback for '{match_keyword}'")
     return result
 
 

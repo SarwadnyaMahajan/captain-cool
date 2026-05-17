@@ -301,14 +301,23 @@ if st.button("🏏 Get Captain's Call", type="primary", use_container_width=True
             f"Over {live_data.get('current_over', 'N/A')} — "
             f"Fetched at {live_data.get('fetched_at', 'N/A')}"
         )
+    elif data_source == "cricbuzz scrape":
+        st.success(
+            f"🟠 **Live data scraped from Cricbuzz** — "
+            f"{live_data.get('batting_team', '')} vs {live_data.get('bowling_team', '')} — "
+            f"{live_data.get('current_score', 'N/A')} — "
+            f"Over {live_data.get('current_over', 'N/A')} — "
+            f"Fetched at {live_data.get('fetched_at', 'N/A')}"
+        )
     elif data_source == "espncricinfo scrape":
         st.info(
-            f"🔵 **Data fetched from ESPNCricinfo** — "
+            f"🔵 **Data scraped from ESPNCricinfo** — "
+            f"{live_data.get('current_score', 'N/A')} — "
             f"Fetched at {live_data.get('fetched_at', 'N/A')}"
         )
     else:
         st.warning(
-            "🟡 **CricAPI unavailable** — using pre-loaded match data — manual inputs are active"
+            "🟡 **All live sources unavailable** — using pre-loaded match data — manual inputs are active"
         )
 
     # ============================================================
