@@ -86,6 +86,7 @@ One agent fetches live data. One makes the call like MS Dhoni. One tears it apar
 | **Google ADK** | Tool registration & agent framework | FunctionTool wrapping gives judges visible tool-use in traces |
 | **Google AI Studio** | Prompt prototyping | Tested each agent's system prompt interactively before coding |
 | **Google Antigravity** | Build session IDE | Full project built in Antigravity — `.antigravity/` folder proves it |
+| **BeautifulSoup4 / Requests** | Live Data Backup | Used for the ESPNCricinfo web scraper when API limits are reached |
 
 ---
 
@@ -239,6 +240,18 @@ The tool uses a simplified Duckworth-Lewis-Stern resource table:
 - For 2nd innings: compares required run rate to par RR of 9.0, adjusts for wickets in hand
 - Caps probability between 5% and 95% to avoid overconfidence
 
+```python
+# Simplified Win Probability Logic
+par_rr = 9.0
+required_rr = runs_needed / overs_left
+rr_ratio = par_rr / required_rr
+base_prob = rr_ratio * 50  # At par RR, 50% chance
+
+# Adjust for wickets in hand
+wicket_factor = (10 - wickets) / 10.0
+batting_win_prob = base_prob * wicket_factor
+```
+
 ### Three-Tier Live Data Fetching
 
 This is the key differentiator for the Technical Depth rubric:
@@ -246,6 +259,19 @@ This is the key differentiator for the Technical Depth rubric:
 1. **CricAPI Live** (Primary) — Calls `/v1/cricScore` and `/v1/match_scorecard` endpoints for real-time scores
 2. **ESPNCricinfo Scrape** (Backup) — Fetches and parses the match page if CricAPI quota runs out
 3. **Hardcoded Fallback** (Safety net) — Pre-loaded IPL 2026 season data ensures the app never crashes
+
+```python
+# ESPN Web Scrape Fallback Example
+def get_espn_match_data(match_url):
+    headers = {"User-Agent": "Mozilla/5.0..."}
+    resp = requests.get(match_url, headers=headers)
+    
+    # Basic extraction from page content using regex
+    score_pattern = re.findall(r'(\d+)/(\d+)\s*\((\d+\.?\d*)\s*ov\)', resp.text)
+    if score_pattern:
+        runs, wickets, overs = score_pattern[-1]
+        return f"{runs}/{wickets}"
+```
 
 The `data_source` field in every response tells the UI which tier was used, displayed as a color-coded banner.
 

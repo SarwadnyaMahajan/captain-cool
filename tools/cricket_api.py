@@ -199,7 +199,8 @@ def get_live_match_data(match_keyword: str) -> dict:
         match_id = None
         matched_match = None
 
-        # Step 2: Find matching IPL match
+        # Step 2: Find ALL matching IPL matches
+        matching_match_ids = []
         for match in matches:
             match_name = (match.get("matchType", "") + " " + match.get("t1", "") + " " + match.get("t2", "")).lower()
             series = match.get("series", "").lower()
@@ -212,11 +213,9 @@ def get_live_match_data(match_keyword: str) -> dict:
 
             if (keyword_lower in t1 or keyword_lower in t2 or keyword_lower in match_name):
                 if "indian premier league" in series or "ipl" in series:
-                    match_id = match.get("id")
-                    matched_match = match
-                    break
+                    matching_match_ids.append((match.get("id"), match))
 
-        if not match_id:
+        if not matching_match_ids:
             # Try broader search without series filter
             for match in matches:
                 t1 = match.get("t1", "").lower()
@@ -224,22 +223,31 @@ def get_live_match_data(match_keyword: str) -> dict:
                 keyword_lower = match_keyword.lower()
 
                 if keyword_lower in t1 or keyword_lower in t2:
-                    match_id = match.get("id")
-                    matched_match = match
-                    break
+                    matching_match_ids.append((match.get("id"), match))
 
-        if not match_id:
+        if not matching_match_ids:
             print(f"[CricAPI] No match found for keyword '{match_keyword}'")
             raise ValueError(f"No match found for '{match_keyword}'")
 
-        # Step 3: Get full scorecard
-        scorecard_url = f"https://api.cricapi.com/v1/match_scorecard?apikey={api_key}&id={match_id}"
-        sc_resp = requests.get(scorecard_url, timeout=8)
-        sc_resp.raise_for_status()
-        sc_data = sc_resp.json()
-
-        if sc_data.get("status") != "success":
-            raise ValueError(f"CricAPI scorecard endpoint failed: {sc_data.get('status')}")
+        # Step 3: Get full scorecard (try them until one succeeds)
+        sc_data = None
+        match_id = None
+        matched_match = None
+        
+        for m_id, m_match in matching_match_ids:
+            scorecard_url = f"https://api.cricapi.com/v1/match_scorecard?apikey={api_key}&id={m_id}"
+            sc_resp = requests.get(scorecard_url, timeout=8)
+            
+            if sc_resp.status_code == 200:
+                data = sc_resp.json()
+                if data.get("status") == "success":
+                    sc_data = data
+                    match_id = m_id
+                    matched_match = m_match
+                    break
+            
+        if not sc_data:
+            raise ValueError("CricAPI scorecard endpoint failed for all matching matches")
 
         match_data = sc_data.get("data", {})
 
